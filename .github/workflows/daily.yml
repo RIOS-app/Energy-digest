@@ -2,7 +2,7 @@ name: Energy Daily
 
 on:
   schedule:
-    - cron: "0 5 * * *"   # 05:00 UTC = 06:00 Lagos (WAT). GitHub may delay runs by up to ~30 min.
+        - cron: "0 16 * * *"   # 16:00 UTC = 17:00 Lagos (WAT). GitHub may delay runs by up to ~30 min.
   workflow_dispatch:
 
 permissions:
