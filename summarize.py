@@ -19,6 +19,8 @@ focus on ESG and sustainability.
 Use ONLY the facts in the supplied articles. Do not invent numbers, names or quotes. Plain, factual, \
 confident tone, no hype. Return ONLY valid JSON, no markdown fences."""
 
+JSON_ATTEMPTS = 3
+
 
 def _sections_shape():
     """Builds the JSON example for every section in config.CATEGORIES."""
@@ -53,13 +55,22 @@ Put Africa/Nigeria stories in "Africa" (not elsewhere), even if they are about E
 Put non-African stories about ESG, sustainability, net zero, decarbonisation, carbon markets, \
 climate disclosure or sustainable energy in "ESG & Sustainability". \
 Skip irrelevant or duplicate items. \
-Use only ids from the list."""
+Use only ids from the list. Output strictly valid JSON: double quotes only, no trailing commas, \
+and escape any double quote inside a text value."""
 
 
 def _extract_json(text):
     text = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.M).strip()
     start, end = text.find("{"), text.rfind("}")
-    return json.loads(text[start:end + 1])
+    if start == -1 or end == -1:
+        raise json.JSONDecodeError("No JSON object found", text, 0)
+    body = text[start:end + 1]
+    try:
+        return json.loads(body)
+    except json.JSONDecodeError:
+        # Common model slip: trailing commas before } or ]
+        repaired = re.sub(r",\s*([}\]])", r"\1", body)
+        return json.loads(repaired)
 
 
 def _gemini(prompt):
@@ -67,7 +78,8 @@ def _gemini(prompt):
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     body = {"systemInstruction": {"parts": [{"text": SYSTEM}]},
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-            "generationConfig": {"temperature": 0.3, "responseMimeType": "application/json"}}
+            "generationConfig": {"temperature": 0.3, "responseMimeType": "application/json",
+                                 "maxOutputTokens": 8192}}
     for attempt in range(4):
         r = requests.post(url, headers={"x-goog-api-key": key}, json=body, timeout=120)
         if r.status_code in (429, 500, 503):
@@ -85,7 +97,7 @@ def _claude(prompt):
     import anthropic
     client = anthropic.Anthropic()  # reads ANTHROPIC_API_KEY
     msg = client.messages.create(model=os.getenv("CLAUDE_MODEL", "claude-sonnet-5-5"),
-                                 max_tokens=6000, temperature=0.3, system=SYSTEM,
+                                 max_tokens=8000, temperature=0.3, system=SYSTEM,
                                  messages=[{"role": "user", "content": prompt}])
     return "".join(b.text for b in msg.content if b.type == "text")
 
@@ -98,6 +110,22 @@ def list_gemini_models():
     for m in r.json().get("models", []):
         if "generateContent" in m.get("supportedGenerationMethods", []):
             print(m["name"].replace("models/", ""))
+
+
+def _ask_ai(articles):
+    """Calls the chosen provider and returns parsed JSON, retrying if the JSON is invalid."""
+    provider = _gemini if os.getenv("AI_PROVIDER", "gemini").lower() == "gemini" else _claude
+    prompt = build_prompt(articles)
+    last_error = None
+    for attempt in range(1, JSON_ATTEMPTS + 1):
+        raw = provider(prompt)
+        try:
+            return _extract_json(raw)
+        except json.JSONDecodeError as e:
+            last_error = e
+            log.warning("AI returned invalid JSON (attempt %s/%s): %s", attempt, JSON_ATTEMPTS, e)
+            time.sleep(3)
+    raise RuntimeError(f"AI returned invalid JSON {JSON_ATTEMPTS} times: {last_error}")
 
 
 def _demo(articles):
@@ -122,8 +150,7 @@ def _demo(articles):
 
 
 def summarize(articles, demo=False):
-    data = _demo(articles) if demo else _extract_json(
-        (_gemini if os.getenv("AI_PROVIDER", "gemini").lower() == "gemini" else _claude)(build_prompt(articles)))
+    data = _demo(articles) if demo else _ask_ai(articles)
     by_id = {a["id"]: a for a in articles}
     used = set()
 
