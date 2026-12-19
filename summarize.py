@@ -14,9 +14,21 @@ import config
 log = logging.getLogger("summarize")
 
 SYSTEM = """You are the editor of a daily energy-sector news briefing for energy professionals and the \
-general public, covering the world with extra attention to Africa and Nigeria.
+general public, covering the world with extra attention to Africa and Nigeria, and with a dedicated \
+focus on ESG and sustainability.
 Use ONLY the facts in the supplied articles. Do not invent numbers, names or quotes. Plain, factual, \
 confident tone, no hype. Return ONLY valid JSON, no markdown fences."""
+
+
+def _sections_shape():
+    """Builds the JSON example for every section in config.CATEGORIES."""
+    parts = []
+    for i, c in enumerate(config.CATEGORIES):
+        if i == 0:
+            parts.append(f'    "{c}": [{{"id": 2, "summary": "1-2 sentences"}}]')
+        else:
+            parts.append(f'    "{c}": []')
+    return ",\n".join(parts)
 
 
 def build_prompt(articles):
@@ -32,15 +44,15 @@ Return JSON with exactly this shape:
   "africa_overview": "2 sentences on Africa/Nigeria today (empty string if nothing notable)",
   "top_stories": [{{"id": 1, "headline": "rewritten, max 90 chars", "summary": "2 sentences", "why_it_matters": "1 sentence"}}],
   "sections": {{
-    "Oil & Gas": [{{"id": 2, "summary": "1-2 sentences"}}],
-    "Power & Renewables": [],
-    "Policy & Markets": [],
-    "Africa": []
+{_sections_shape()}
   }}
 }}
 Rules: exactly {config.TOP_STORIES} top_stories (mix global and at least 1 Africa story if available). \
 Each id may appear only once in the whole output. At most {config.MAX_PER_SECTION} items per section. \
-Put Africa/Nigeria stories in "Africa" (not elsewhere). Skip irrelevant or duplicate items. \
+Put Africa/Nigeria stories in "Africa" (not elsewhere), even if they are about ESG. \
+Put non-African stories about ESG, sustainability, net zero, decarbonisation, carbon markets, \
+climate disclosure or sustainable energy in "ESG & Sustainability". \
+Skip irrelevant or duplicate items. \
 Use only ids from the list."""
 
 
@@ -94,6 +106,7 @@ def _demo(articles):
     for a in articles:
         t = a["title"].lower()
         c = ("Africa" if a["region"] == "africa" else
+             "ESG & Sustainability" if any(k in t for k in config.ESG_KEYWORDS) else
              "Oil & Gas" if any(k in t for k in ("oil", "gas", "lng", "opec", "crude")) else
              "Power & Renewables" if any(k in t for k in ("solar", "wind", "grid", "power", "nuclear")) else
              "Policy & Markets")
